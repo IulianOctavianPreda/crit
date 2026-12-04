@@ -682,6 +682,7 @@
         diffMode = getSetting('diffMode', 'split');
       }
       renderAllFiles();
+      document.querySelectorAll('.file-header-path').forEach(applyFileHeaderPathMode);
     });
   }
   let diffScope = getSetting('diffScope', null); // null = no preference saved yet
@@ -2586,29 +2587,29 @@
       pierreFindLoadPending();
       header.classList.toggle('collapsed', !!file.collapsed);
       chevron.setAttribute('aria-expanded', String(!file.collapsed));
-      if (refocus) keepChevronFocus(filePath);
+      if (refocus) keepFileHeaderFocus(filePath, '.file-header-chevron');
     }
     chevron.addEventListener('click', function(e) {
       e.stopPropagation();
       toggle();
     });
     header.addEventListener('click', function(e) {
-      if (e.target.closest('button, a, input, label, .file-header-toggle, .change-nav')) return;
+      if (e.target.closest('button, a, input, label, .file-header-toggle, .change-nav, .file-header-path[tabindex]')) return;
       toggle();
     });
     return header;
   }
 
-  // Refocus the file's chevron for ~20 frames whenever a header rebuild
+  // Refocus the file's control for ~20 frames whenever a header rebuild
   // drops focus to the body. A pointerdown means the user moved on, so stop.
-  function keepChevronFocus(filePath) {
+  function keepFileHeaderFocus(filePath, selector) {
     let frames = 0;
     let stopped = false;
     function stop() { stopped = true; }
     document.addEventListener('pointerdown', stop, { capture: true, once: true });
     (function poll() {
       if (stopped) return;
-      const current = document.querySelector('#filesContainer .pierre-file-header[data-file-path="' + CSS.escape(filePath) + '"] .file-header-chevron');
+      const current = document.querySelector('#filesContainer .pierre-file-header[data-file-path="' + CSS.escape(filePath) + '"] ' + selector);
       const active = document.activeElement;
       if (current && active !== current && (!active || active === document.body)) current.focus();
       if (++frames < 20) requestAnimationFrame(poll);
@@ -3909,6 +3910,19 @@
     return keys ? label + ' (' + keys + ')' : label;
   }
 
+  function applyFileHeaderPathMode(path) {
+    const scrollable = mobileDiffQuery && mobileDiffQuery.matches && getSetting('mobileFilePaths', 'ellipsis') === 'scroll';
+    if (scrollable) {
+      path.tabIndex = 0;
+      path.setAttribute('role', 'group');
+      path.setAttribute('aria-label', 'File path');
+    } else {
+      path.removeAttribute('tabindex');
+      path.removeAttribute('role');
+      path.removeAttribute('aria-label');
+    }
+  }
+
   // Fill a file header (name, badge, stats, markdown toggle, change nav,
   // file-comment button, viewed checkbox) for Pierre's custom header slot.
   function populateFileHeader(file, header) {
@@ -3936,7 +3950,7 @@
     header.innerHTML =
       '<button type="button" class="file-header-chevron" aria-label="Toggle ' + escapeHtml(file.path) + '" title="' + escapeHtml(shortcutTitle('Collapse or expand', 'toggle_collapse')) + '"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"/></svg></button>' +
       ICON_FILE +
-      '<span class="file-header-name">' + renameHeader +
+      '<span class="file-header-name"><span class="file-header-path">' + renameHeader + '</span>' +
         '<button type="button" class="file-header-copy-path" aria-label="Copy file path">' + ICON_COPY_PATH + '</button>' +
       '</span>' +
       (showBadge ? '<span class="file-header-badge ' + escapeHtml(file.status) + '">' + escapeHtml(badgeLabel) + '</span>' : '') +
@@ -3945,6 +3959,8 @@
         (file.deletions ? '<span class="del">-' + file.deletions + '</span>' : '') +
       '</span>' : '') +
       '';
+
+    applyFileHeaderPathMode(header.querySelector('.file-header-path'));
 
     (function(filePath) {
       const copyPathBtn = header.querySelector('.file-header-copy-path');
@@ -4079,7 +4095,9 @@
       e.stopPropagation(); // Don't collapse the file (header click)
     });
     viewedLabel.querySelector('input').addEventListener('change', function() {
+      const refocus = mobileDiffQuery && mobileDiffQuery.matches && document.activeElement === this;
       toggleViewed(file.path);
+      if (refocus) keepFileHeaderFocus(file.path, '.file-header-viewed input');
     });
     header.appendChild(viewedLabel);
   }
@@ -10063,6 +10081,10 @@
       paletteDefaults: window.crit.themePalette.pair(loadSettings(), window.crit.palettes),
       onRendererSettingChange: async function(key, value) {
         setSetting(key, value);
+        if (key === 'mobileFilePaths') {
+          document.querySelectorAll('.file-header-path').forEach(applyFileHeaderPathMode);
+          return;
+        }
         if (key === 'lightPalette' || key === 'darkPalette' || key === 'boostContrast') {
           applyCritPalette();
           const pool = await pierreWorkerPoolReady();
@@ -10174,7 +10196,7 @@
     const shortcutAction = shortcutRegistry ? shortcutRegistry.actionForEvent(e, 'code-review') : '';
     if (!shortcutAction && (e.metaKey || e.ctrlKey || e.altKey)) return;
     const interactive = e.target && e.target.closest && e.target.closest(
-      'button, a[href], summary, [role="button"], [role="link"], [role="radio"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"], [role="slider"]'
+      'button, a[href], summary, [role="button"], [role="link"], [role="radio"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"], [role="slider"], .file-header-path[tabindex]'
     );
     if (interactive && [' ', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
 
@@ -11933,7 +11955,7 @@
     const header = document.createElement('summary');
     header.className = 'file-header crit-review-file-header crit-story-file-header';
     header.addEventListener('click', function (e) {
-      if (e.target.closest('.file-header-toggle') || e.target.closest('.file-header-viewed') || e.target.closest('.file-comment-btn') || e.target.closest('.file-header-copy-path') || e.target.closest('.crit-story-elsewhere')) {
+      if (e.target.closest('.file-header-toggle, .file-header-viewed, .file-comment-btn, .file-header-copy-path, .crit-story-elsewhere, .file-header-path[tabindex]')) {
         e.preventDefault();
         return;
       }
@@ -11963,7 +11985,7 @@
     header.innerHTML =
       '<div class="file-header-chevron" title="' + escapeHtml(shortcutTitle('Collapse or expand', 'toggle_collapse')) + '"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"/></svg></div>' +
       ICON_FILE +
-      '<span class="file-header-name"><span class="dir">' + escapeHtml(dirPath) + '</span><span class="filename">' + escapeHtml(fileName || filePath) + '</span>' +
+      '<span class="file-header-name"><span class="file-header-path"><span class="dir">' + escapeHtml(dirPath) + '</span><span class="filename">' + escapeHtml(fileName || filePath) + '</span></span>' +
         '<button type="button" class="file-header-copy-path" aria-label="Copy file path">' + ICON_COPY_PATH + '</button>' +
       '</span>' +
       '<span class="crit-story-file-group__stat">' + statText +
@@ -11971,6 +11993,7 @@
         (dels ? ' <span class="del">-' + dels + '</span>' : '') +
       '</span>';
 
+    applyFileHeaderPathMode(header.querySelector('.file-header-path'));
     const copyPathBtn = header.querySelector('.file-header-copy-path');
     if (copyPathBtn) {
       copyPathBtn.addEventListener('click', function(e) {

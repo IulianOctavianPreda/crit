@@ -668,6 +668,7 @@
         { key: 'darkPalette', label: 'Dark theme (UI + code)', fallback: hooks.paletteDefaults.dark, options: hooks.themePalettes.filter(function(p) { return p.type === 'dark'; }) },
         { key: 'boostContrast', label: 'Syntax contrast', fallback: 'off', options: [{ id: 'off', name: 'Theme default' }, { id: 'on', name: 'Increased' }] },
         { key: 'codeOverflow', label: 'Long code lines', fallback: 'scroll', options: [{ id: 'scroll', name: 'Horizontal scrolling' }, { id: 'wrap', name: 'Wrap lines' }] },
+        { key: 'mobileFilePaths', label: 'Mobile file paths', fallback: 'ellipsis', options: [{ id: 'ellipsis', name: 'Truncate with ellipsis' }, { id: 'scroll', name: 'Horizontal scrolling' }] },
         { key: 'inlineDiff', label: 'Inline diff highlighting', fallback: 'word-alt', options: [{ id: 'word-alt', name: 'Words (alternate)' }, { id: 'word', name: 'Words' }, { id: 'char', name: 'Characters' }, { id: 'none', name: 'Off' }] },
         { key: 'changeIndicators', label: 'Change indicators', fallback: 'bars', options: [{ id: 'bars', name: 'Bars' }, { id: 'classic', name: '+ / − markers' }, { id: 'none', name: 'None' }] },
         { key: 'unchangedContext', label: 'Unchanged context', fallback: 'collapsed', options: [{ id: 'collapsed', name: 'Collapsed (expandable)' }, { id: 'expanded', name: 'Expand all' }] },

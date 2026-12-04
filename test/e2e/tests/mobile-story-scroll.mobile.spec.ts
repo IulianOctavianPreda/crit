@@ -93,4 +93,25 @@ test.describe('Story mode on a phone', () => {
       return overflow <= 1 && Math.abs(gap) <= 1;
     })).toBe(true);
   });
+
+  test('rotating across the mobile breakpoint keeps an open file comment draft', async ({ page, request }) => {
+    await expect(await request.post('/api/story', { data: { story: STORY } })).toBeOK();
+    await loadPage(page);
+    await page.locator('#crit-story-view-overview .crit-story-toc__item[data-story-target="ch1"]').click();
+    const file = page.locator('.crit-story-file-group[data-story-file="routes.go"]');
+    const path = file.locator('.file-header-path');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Mobile file paths' }).selectOption('scroll');
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Close' }).click();
+    await expect(path).toHaveAttribute('tabindex', '0');
+
+    await file.getByRole('button', { name: 'Add file-level comment' }).click();
+    const draft = file.locator('.comment-form textarea');
+    await draft.fill('In-progress file comment');
+
+    await page.setViewportSize({ width: 900, height: 600 });
+    await expect(path).not.toHaveAttribute('tabindex');
+    await expect(draft).toHaveValue('In-progress file comment');
+    await expect(draft).toBeFocused();
+  });
 });
