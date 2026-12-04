@@ -406,6 +406,10 @@ git -C "$RANGE_DIR" checkout -q -b feat-b
 echo "beta" > "$RANGE_DIR/b.txt"
 git -C "$RANGE_DIR" add b.txt
 git -C "$RANGE_DIR" -c user.email=t@t -c user.name=t commit -q -m "B: add b.txt"
+RANGE_B_FIRST_SHA=$(git -C "$RANGE_DIR" rev-parse HEAD)
+printf 'A line added in the second commit\nbeta\n' > "$RANGE_DIR/b.txt"
+git -C "$RANGE_DIR" add b.txt
+git -C "$RANGE_DIR" -c user.email=t@t -c user.name=t commit -q -m "B: insert a line before beta"
 RANGE_B_SHA=$(git -C "$RANGE_DIR" rev-parse HEAD)
 
 git -C "$RANGE_DIR" checkout -q -b feat-c
@@ -876,11 +880,11 @@ curl -sf -X POST "http://127.0.0.1:$WORD_DIFF_PORT/api/comment/$TABLE_C/replies?
 # --- Instance 5: seed two layer-scope comments on b.txt + verify stamping ---
 curl -sf -X DELETE "http://127.0.0.1:$RANGE_PORT/api/comments" > /dev/null
 
-curl -sf -X POST "http://127.0.0.1:$RANGE_PORT/api/file/comments?path=b.txt" \
+curl -sf -X POST "http://127.0.0.1:$RANGE_PORT/api/file/comments?path=b.txt&commit=$RANGE_B_FIRST_SHA" \
   -H 'Content-Type: application/json' \
   -d '{
     "start_line": 1, "end_line": 1, "side": "RIGHT",
-    "body": "First range-mode comment — expect head_sha + diff_scope=layer on disk.",
+    "body": "Comment on beta in the first commit. It is on line 2 of the full diff.",
     "author": "tester"
   }' > /dev/null
 
@@ -1015,6 +1019,8 @@ echo ""
 echo "Instance 5 — Range mode (issue #300):"
 echo "  - File list shows ONLY b.txt (B's diff, not c.txt from the C commit)"
 echo "  - Both seeded comments are visible on b.txt with badge count = 2"
+echo "  - Pick 'B: add b.txt' in Commits. The beta comment appears on line 1."
+echo "  - Select Full diff. The same comment appears on line 2."
 echo "  - Header label reads <short(A)>..<short(B)> ($(echo "$RANGE_A_SHA" | cut -c1-7)..$(echo "$RANGE_B_SHA" | cut -c1-7))"
 echo "  - Open focus picker → Working tree + local stack entries appear"
 echo "  - Click 'Working tree' → file list shows the working-tree diff;"

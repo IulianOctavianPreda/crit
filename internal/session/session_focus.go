@@ -1281,6 +1281,26 @@ func (s *Session) GetSessionInfoScoped(scope, commit string) SessionInfo {
 	if snap.vc == nil {
 		return info
 	}
+	if snap.focus.Kind == FocusRange && commit != "" {
+		if v, ok := s.resolveCommitView(commit); ok && v.focus == snap.focus {
+			changes := v.changes()
+			groups := s.commitCommentGroups(v, changes)
+			for _, fc := range changes {
+				snap.commentCounts[fc.Path], snap.unresolvedCounts[fc.Path] = 0, 0
+				for _, group := range groups[fc.Path] {
+					snap.commentCounts[fc.Path] += len(group.comments)
+					for _, c := range group.comments {
+						if !c.Resolved {
+							snap.unresolvedCounts[fc.Path]++
+						}
+					}
+				}
+			}
+			info.Files = snap.scopedFileInfos(changes, scope, v.base+".."+v.head)
+		}
+		info.HiddenUnresolved = snap.hiddenUnresolved(info.Files)
+		return info
+	}
 
 	var changes []vcs.FileChange
 	var err error
@@ -1677,6 +1697,28 @@ func (s *Session) GetFileDiffSnapshotScoped(path, scope, commit string, ignoreWh
 	s.mu.RLock()
 	inRange := s.Focus.Kind == FocusRange
 	s.mu.RUnlock()
+	if inRange && commit != "" {
+		v, ok := s.resolveCommitView(commit)
+		if !ok {
+			return nil, false
+		}
+		fc, ok := findChange(v.changes(), path)
+		if !ok {
+			return nil, false
+		}
+		hunks, err := v.vc.FileDiffBetweenSHAs(path, fc.OldPath, v.base, v.head, v.root, ignoreWhitespace)
+		if err != nil {
+			return nil, false
+		}
+		if hunks == nil {
+			hunks = []vcs.DiffHunk{}
+		}
+		content := v.content(v.head, path, fc.OldPath, "")
+		return map[string]any{
+			"hunks": hunks, "content": content, "file_hash": fileHash([]byte(content)),
+			"previous_content": v.content(v.base, path, fc.OldPath, "old"),
+		}, true
+	}
 	if commit == "" && (scope == "" || s.Mode == "files" || s.Mode == "plan" || inRange) {
 		return s.GetFileDiffSnapshot(path, ignoreWhitespace)
 	}

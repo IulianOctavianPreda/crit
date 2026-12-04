@@ -1954,6 +1954,15 @@ func (s *Server) handleAllFileComments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess := s.session.Load()
+	if commit := r.URL.Query().Get("commit"); commit != "" {
+		byPath, ok := sess.GetCommitComments(commit)
+		if !ok {
+			http.Error(w, "Commit not found in this review", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, byPath)
+		return
+	}
 	byPath := sess.GetVisibleComments()
 	if hasRound && sess.Mode == "files" {
 		for path, comments := range byPath {
@@ -1983,13 +1992,27 @@ func (s *Server) handleFileComments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	commit := r.URL.Query().Get("commit")
 	switch r.Method {
 	case http.MethodGet:
 		round, hasRound, valid := parseRoundParam(w, r)
 		if !valid {
 			return
 		}
-		comments := s.session.Load().GetComments(path)
+		var comments []Comment
+		if commit == "" {
+			comments = s.session.Load().GetComments(path)
+		} else {
+			byPath, ok := s.session.Load().GetCommitComments(commit)
+			if !ok {
+				http.Error(w, "Commit not found in this review", http.StatusNotFound)
+				return
+			}
+			comments = byPath[path]
+			if comments == nil {
+				comments = []Comment{}
+			}
+		}
 		if hasRound && s.session.Load().Mode == "files" {
 			comments = commentsAtOrBeforeRound(comments, round)
 		}
@@ -1998,14 +2021,15 @@ func (s *Server) handleFileComments(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		r.Body = http.MaxBytesReader(w, r.Body, 10<<20) // 10MB
 		var req struct {
-			StartLine int        `json:"start_line"`
-			EndLine   int        `json:"end_line"`
-			Side      string     `json:"side"`
-			Body      string     `json:"body"`
-			Quote     string     `json:"quote"`
-			Author    string     `json:"author"`
-			Scope     string     `json:"scope"`
-			DOMAnchor *DOMAnchor `json:"dom_anchor"`
+			StartLine   int        `json:"start_line"`
+			EndLine     int        `json:"end_line"`
+			Side        string     `json:"side"`
+			Body        string     `json:"body"`
+			Quote       string     `json:"quote"`
+			QuoteOffset *int       `json:"quote_offset"`
+			Author      string     `json:"author"`
+			Scope       string     `json:"scope"`
+			DOMAnchor   *DOMAnchor `json:"dom_anchor"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "Invalid request body", http.StatusBadRequest)
@@ -2013,6 +2037,13 @@ func (s *Server) handleFileComments(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Body == "" {
 			http.Error(w, "Comment body is required", http.StatusBadRequest)
+			return
+		}
+		if commit != "" {
+			s.handlePinnedCommitComment(w, path, commit, Comment{
+				StartLine: req.StartLine, EndLine: req.EndLine, Side: normalizeCommentSide(req.Side),
+				Body: req.Body, Quote: req.Quote, QuoteOffset: req.QuoteOffset, Author: req.Author, Scope: req.Scope, DOMAnchor: req.DOMAnchor,
+			})
 			return
 		}
 
@@ -2069,6 +2100,24 @@ func (s *Server) handleFileComments(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *Server) handlePinnedCommitComment(w http.ResponseWriter, path, commit string, c Comment) {
+	if c.DOMAnchor != nil || (c.Scope != "file" && (c.StartLine < 1 || c.EndLine < c.StartLine)) {
+		http.Error(w, "Invalid line range", http.StatusBadRequest)
+		return
+	}
+	if c.Scope != "file" {
+		c.Scope = "line"
+	}
+	c.UserID = s.authUserID()
+	sess := s.session.Load()
+	created, ok := sess.AddCommentAtCommit(path, commit, c)
+	if !ok {
+		http.Error(w, "Commit or file not found in this review", http.StatusNotFound)
+		return
+	}
+	writeJSONStatus(w, http.StatusCreated, created)
 }
 
 // normalizeCommentSide canonicalizes the wire `side` field to crit's internal

@@ -58,7 +58,9 @@ C_SHA=$(git rev-parse HEAD)
 git branch feat-d "$B_SHA"
 git checkout -q feat-d
 echo "completely different content" > b.txt
-git add b.txt
+{ printf '%%%% Updated in D\n'; git show "$B_SHA:flow.mmd" | sed 's/Receive request/Accept request/'; } > flow.mmd
+git mv a.txt renamed-a.txt
+git add b.txt flow.mmd
 git commit -qm "feat D: rewrite b.txt"
 D_SHA=$(git rev-parse HEAD)
 # Move HEAD back to feat-c for the picker tests.

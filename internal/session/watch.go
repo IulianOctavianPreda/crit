@@ -602,9 +602,10 @@ func carryForwardComment(old Comment, now string) Comment {
 		// Preserve focus-scope tags from the original. Carrying forward must
 		// preserve the comment's authored scope; restamping with the current
 		// focus would silently strip scope tags across rounds.
-		HeadSHA:   old.HeadSHA,
-		DiffScope: old.DiffScope,
-		FocusKey:  old.FocusKey,
+		HeadSHA:      old.HeadSHA,
+		DiffScope:    old.DiffScope,
+		FocusKey:     old.FocusKey,
+		CommitAnchor: old.CommitAnchor,
 
 		// Live-mode pin identity. DOMAnchor is the durable anchor for
 		// live pins (no line remapping applies); PinNumber is a stable,
@@ -1410,7 +1411,7 @@ func (s *Session) carryForwardFileComments(f *FileEntry) {
 		// File-level and old-side comments keep their original positions.
 		// File-level comments have no line references. Old-side comments
 		// reference the base ref which doesn't change between rounds.
-		if c.Scope == "file" || c.Side == "old" {
+		if c.Scope == "file" || c.Side == "old" || (c.CommitAnchor != nil && c.StartLine == 0) {
 			f.Comments = append(f.Comments, carryForwardComment(c, now))
 			continue
 		}

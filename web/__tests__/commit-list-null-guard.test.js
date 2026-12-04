@@ -23,7 +23,7 @@ test('normalizeCommitPins coalesces null commitList before map', () => {
 test('fetchCommits coalesces null JSON response to empty array', () => {
   assert.match(
     appJs,
-    /commitList\s*=\s*\(\s*await\s+res\.json\(\)\s*\)\s*\|\|\s*\[\s*\]/,
+    /const nextCommitList = \(await res\.json\(\)\) \|\| \[\];[\s\S]*?commitList = nextCommitList;/,
     'fetchCommits must not assign null to commitList'
   );
 });
