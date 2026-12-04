@@ -99,7 +99,7 @@ func TestReviewCycle_RangeFollowsHead(t *testing.T) {
 	vcs.ClearGitEnvForTest(t)
 	dir := vcs.InitTestRepo(t)
 	base := vcs.GitRun(t, dir, "rev-parse", "HEAD")
-	vcs.CommitAtForTest(t, dir, "a.go", "one\ntwo\n", "round 1")
+	head1 := vcs.CommitAtForTest(t, dir, "a.go", "one\ntwo\n", "round 1")
 
 	s, sess := newTestServer(t)
 	sess.Mode = "git"
@@ -116,6 +116,21 @@ func TestReviewCycle_RangeFollowsHead(t *testing.T) {
 	if !ok {
 		t.Fatal("AddComment failed")
 	}
+	pinned, ok := sess.AddCommentAtCommit("a.go", head1, session.Comment{
+		StartLine: 2, EndLine: 2, Scope: "line", Body: "on two in the original commit",
+	})
+	if !ok {
+		t.Fatal("AddCommentAtCommit failed")
+	}
+	stopWatcher, watcherDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watcherDone)
+		sess.Watch(stopWatcher)
+	}()
+	t.Cleanup(func() {
+		close(stopWatcher)
+		<-watcherDone
+	})
 	head2 := vcs.CommitAtForTest(t, dir, "a.go", "zero\none\ntwo\n", "round 2")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -131,12 +146,13 @@ func TestReviewCycle_RangeFollowsHead(t *testing.T) {
 	for {
 		sess.RLock()
 		head := sess.Focus.HeadSHA
+		round := sess.ReviewRound
 		sess.RUnlock()
-		if head == head2 {
+		if head == head2 && round == 2 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("focus head = %s after review-cycle; want %s", head, head2)
+			t.Fatalf("focus head and round = %s, %d; want %s, 2", head, round, head2)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -164,6 +180,26 @@ func TestReviewCycle_RangeFollowsHead(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("comment %s not in the saved review file", c.ID)
+	}
+	for sha, wantLine := range map[string]int{head1: 2, head2: 3} {
+		comments, ok := sess.GetCommitComments(sha)
+		if !ok {
+			t.Fatalf("commit %s is missing in the next round", sha)
+		}
+		var found bool
+		for _, c := range comments["a.go"] {
+			if c.ID != pinned.ID {
+				continue
+			}
+			found = true
+			if c.StartLine != wantLine || c.Drifted || c.CommitAnchor == nil || c.CommitAnchor.SHA != head1 {
+				t.Errorf("comment at commit %s = %+v, want line %d anchored at %s", sha, c, wantLine, head1)
+			}
+		}
+		if !found {
+			t.Errorf("comment %s missing from commit %s; projected = %+v, full = %+v, saved = %+v",
+				pinned.ID, sha, comments, sess.GetComments("a.go"), cj.Files["a.go"].Comments)
+		}
 	}
 }
 

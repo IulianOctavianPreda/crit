@@ -759,6 +759,7 @@
   // Delegates to the shared helper module so both controllers stay aligned.
 
   function addForm(form) {
+    form.commitQuery = rangeCommitQuery('&');
     form.formKey = formKey(form);
     const idx = activeForms.findIndex(function(f) { return f.formKey === form.formKey; });
     if (idx >= 0) {
@@ -904,7 +905,7 @@
   // are absent). Returns null on failure so callers keep what they have.
   async function fetchAllFileComments() {
     try {
-      const res = await fetch('/api/files/comments');
+      const res = await fetch('/api/files/comments' + rangeCommitQuery('?'));
       if (!res.ok) return null;
       const byPath = await res.json();
       return byPath && typeof byPath === 'object' ? byPath : null;
@@ -1070,7 +1071,7 @@
   // namespace. Shared by the viewed-state key and the auto-viewed applied marker
   // so both live under the same identity.
   function viewedIdentityHash() {
-    const paths = files.map(function(f) { return f.path; }).sort().join('\n');
+    const paths = files.map(function(f) { return f.path; }).sort().join('\n') + rangeCommitQuery('&');
     let hash = 0;
     for (let i = 0; i < paths.length; i++) {
       hash = ((hash << 5) - hash + paths.charCodeAt(i)) | 0;
@@ -1168,7 +1169,7 @@
   // Only explicit changes come here: a mark cleared because the file changed
   // must not read as the reviewer unticking it.
   function persistViewedFiles(list, auto) {
-    if (!list.length) return;
+    if (!list.length || rangeCommitQuery('&')) return;
     const headSHA = (session.focus && session.focus.head_sha) || '';
     const marks = list.map(function(f) {
       return { path: f.path, viewed: !!f.viewed, auto: !!auto, file_hash: f.fileHash || '', head_sha: headSHA };
@@ -1191,6 +1192,7 @@
   // empty rather than keep another layer's: localStorage still restores this
   // origin's marks.
   async function loadServerViewed() {
+    if (rangeCommitQuery('&')) return;
     await Promise.race([viewedPersistChain, new Promise(function(resolve) { setTimeout(resolve, 3000); })]);
     serverViewed = {};
     serverViewedLoaded = false;
@@ -1213,6 +1215,7 @@
 
   // A lazy file has no hash until it loads, so its mark is only checked here.
   function recheckViewedMark(file) {
+    if (rangeCommitQuery('&')) return;
     const mark = serverViewed[file.path];
     if (!file.viewed || !mark || viewedMarkIsCurrent(mark, file)) return;
     file.viewed = false;
@@ -1234,8 +1237,9 @@
   function restoreViewedState() {
     // Marks saved in the review file apply even when localStorage is blocked.
     const local = readStoredObject(viewedStorageKey());
+    const pinned = !!rangeCommitQuery('&');
     for (let i = 0; i < files.length; i++) {
-      const mark = serverViewed[files[i].path];
+      const mark = pinned ? null : serverViewed[files[i].path];
       files[i].viewed = mark ? mark.viewed && viewedMarkIsCurrent(mark, files[i]) : !!local[files[i].path];
       if (files[i].viewed) files[i].collapsed = true;
     }
@@ -2222,11 +2226,15 @@
     }
     if (pierreIsDocumentView(file)) {
       // Line comments and forms live inside the rendered document; only
-      // file-level threads and the file form sit above it.
+      // file-level threads, unplaced new-side threads and the file form sit above it.
+      let unplaced = false;
       for (let i = 0; i < (file.comments || []).length; i++) {
         const c = file.comments[i];
-        if (c.scope === 'file' && !(hideResolved && c.resolved)) out.push(A.annotationForComment(c));
+        if (hideResolved && c.resolved) continue;
+        if (c.scope === 'file') out.push(A.annotationForComment(c));
+        else if (c.side !== 'old' && c.end_line === 0) unplaced = true;
       }
+      if (unplaced) out.push({ side: 'additions', lineNumber: 0, metadata: { kind: 'outdated', id: file.path } });
       const fileForm = getFileComposeForm(file.path);
       if (fileForm && !fileForm.editingId) out.push(A.annotationForForm(fileForm));
       out.push({ side: 'additions', lineNumber: 0, metadata: { kind: 'document', id: file.path } });
@@ -2238,7 +2246,7 @@
       for (let i = 0; i < (file.comments || []).length; i++) {
         const c = file.comments[i];
         if (hideResolved && c.resolved) continue;
-        if (c.scope !== 'file' && c.end_line > lineCount) { beyondEnd = true; continue; }
+        if (c.scope !== 'file' && (c.end_line === 0 || c.end_line > lineCount)) { beyondEnd = true; continue; }
         out.push(A.annotationForComment(c));
       }
       if (beyondEnd) out.push({ side: 'additions', lineNumber: 0, metadata: { kind: 'outdated', id: file.path } });
@@ -2525,9 +2533,13 @@
   // Built once per file so callers looping over comments do the work once.
   function pierreAnchorTest(file) {
     if (pierrePlaceholderText(file)) return function(c) { return c.scope === 'file'; };
+    if (pierreIsDocumentView(file)) {
+      // The document handles old-side threads and mapped new-side lines.
+      return function(c) { return c.scope === 'file' || c.side === 'old' || c.end_line > 0; };
+    }
     if (pierreIsFileView(file)) {
       const count = pierreLineCount(file);
-      return function(c) { return c.scope === 'file' || c.end_line <= count; };
+      return function(c) { return c.scope === 'file' || (c.end_line > 0 && c.end_line <= count); };
     }
     const keys = renderedDiffLineKeys(pierrePreparedHunks(file));
     return function(c) { return c.scope === 'file' || keys.has(c.end_line + ':' + (c.side === 'old' ? 'old' : '')); };
@@ -2546,6 +2558,7 @@
       const el = c.resolved ? createResolvedElement(c, filePath) : createCommentElement(c, filePath);
       el.classList.add('outdated-comment');
       unlinkLineRef(el);
+      if (c.end_line <= 0) el.querySelector('.comment-line-ref')?.remove();
       const headerLeft = el.querySelector('.comment-header-left');
       if (headerLeft) {
         const badge = document.createElement('span');
@@ -5741,6 +5754,8 @@
 
   async function submitComment(body, formObj) {
     if (!body.trim() || !formObj) return null;
+    const commitQuery = rangeCommitQuery('&');
+    if (!formObj.editingId && (formObj.commitQuery || '') !== commitQuery) return null;
     rememberKeyboardFocusFromForm(formObj);
     clearDraft(formObj);
     let created;
@@ -5758,7 +5773,12 @@
         if (!res.ok) throw new Error('Server returned ' + res.status);
         const updated = await res.json();
         const idx = file.comments.findIndex(c => c.id === formObj.editingId);
-        if (idx >= 0) file.comments[idx] = updated;
+        if (idx >= 0) {
+          const current = file.comments[idx];
+          file.comments[idx] = Object.assign(updated, {
+            start_line: current.start_line, end_line: current.end_line, drifted: current.drifted,
+          });
+        }
         userActedThisRound = true;
       } else {
         const payload = {
@@ -5774,14 +5794,17 @@
         if (formObj.quoteOffset !== null && formObj.quoteOffset !== undefined) payload.quote_offset = formObj.quoteOffset;
         if (formObj.side) payload.side = formObj.side;
         if (configAuthor) payload.author = configAuthor;
-        const res = await fetch('/api/file/comments?path=' + enc(filePath), {
+        const res = await fetch('/api/file/comments?path=' + enc(filePath) + commitQuery, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
         if (!res.ok) throw new Error('Server returned ' + res.status);
         const newComment = await res.json();
-        file.comments.push(newComment);
+        if (file === getFileByPath(filePath) && commitQuery === rangeCommitQuery('&')) {
+          const existing = file.comments.findIndex(function(c) { return c.id === newComment.id; });
+          if (existing === -1) file.comments.push(newComment);
+        }
         created = newComment;
         userActedThisRound = true;
       }
@@ -5850,6 +5873,7 @@
       editingId: formObj.editingId,
       side: formObj.side || '',
       scope: formObj.scope || '',
+      commitQuery: formObj.commitQuery || '',
       body: body,
       savedAt: Date.now()
     });
@@ -5865,6 +5889,7 @@
       editingId: formObj.editingId,
       side: formObj.side || '',
       scope: formObj.scope || '',
+      commitQuery: formObj.commitQuery || '',
       body: body,
       savedAt: Date.now()
     });
@@ -5901,6 +5926,7 @@
           localStorage.removeItem(key);
           continue;
         }
+        if ((draft.commitQuery || '') !== rangeCommitQuery('&')) continue;
 
         const file = getFileByPath(draft.filePath);
         if (!file) { localStorage.removeItem(key); continue; }
@@ -6415,10 +6441,14 @@
   async function refreshFileComments(filePath) {
     const file = getFileByPath(filePath);
     if (!file) return;
+    const requestVersion = reloadRequestVersion;
+    const commitQuery = rangeCommitQuery('&');
     try {
-      const res = await fetch('/api/file/comments?path=' + enc(filePath));
+      const res = await fetch('/api/file/comments?path=' + enc(filePath) + commitQuery);
       if (res.ok) {
-        file.comments = await res.json();
+        const comments = await res.json();
+        if (requestVersion !== reloadRequestVersion || getFileByPath(filePath) !== file) return;
+        file.comments = comments;
       }
     } catch (err) {
       console.error('Error refreshing comments:', err);
@@ -7848,8 +7878,9 @@
     const conn = window.crit.sse.createSSE('/api/events', {
       'file-changed': async function() {
       try {
-        // Clear commit filter on round-complete
-        clearCommitPins();
+        // The next round opens on its full diff. Refresh the available pins
+        // after the new head has made it into the review snapshot.
+        resetCommitPicker();
 
         // Re-fetch everything on file-changed (round complete), keeping each
         // file's view state. false: a newer fetch (a Reload, or a later
@@ -7882,6 +7913,7 @@
         navCommentId = null;
 
         updateHeaderRound();
+        fetchCommits();
         rerenderReview();
         setUIState('reviewing');
         // Signal "ready" in the tab bar if the user has tabbed away.
@@ -7918,6 +7950,8 @@
       },
       'comments-changed': async function() {
       try {
+        const requestVersion = reloadRequestVersion;
+        const fetchGen = reviewFetchGen;
         // Only re-fetch comments data, not file content or diffs (those only
         // change on file-changed events), in one request for all files.
         const previousCommentSignatures = new Map();
@@ -7925,11 +7959,17 @@
           previousCommentSignatures.set(files[i].path, JSON.stringify(files[i].comments || []));
         }
         const previousReviewSignature = JSON.stringify(reviewComments || []);
-        applyAllFileComments(await fetchAllFileComments());
+        const incomingComments = await fetchAllFileComments();
+        if (requestVersion !== reloadRequestVersion || fetchGen !== reviewFetchGen) return;
+        applyAllFileComments(incomingComments);
         // Also refresh review-level comments
         try {
           const rcRes = await fetch('/api/comments');
-          if (rcRes.ok) reviewComments = await rcRes.json();
+          if (rcRes.ok) {
+            const incomingReviewComments = await rcRes.json();
+            if (requestVersion !== reloadRequestVersion || fetchGen !== reviewFetchGen) return;
+            reviewComments = incomingReviewComments;
+          }
         } catch {}
         // Save form drafts and focused element before re-render
         let focusedFormKey = null;
@@ -7999,6 +8039,7 @@
         const inner = envelope.content ? JSON.parse(envelope.content) : envelope;
         const focus = inner && inner.focus;
         if (focus) {
+          resetCommitPicker();
           if (session) {
             session.focus = focus;
             // last_range_focus may flip on every focus transition (server
@@ -8025,7 +8066,6 @@
       }
       // Reuse the same refresh path as base-changed.
       reloadForScope();
-      fetchCommits();
       },
       'story-updated': function(data) {
       try {
@@ -8088,7 +8128,11 @@
   // refresh + render-panel path — preserves scroll position, expanded
   // threads, and unsubmitted drafts (no location.reload).
   async function refreshAllComments() {
-    applyAllFileComments(await fetchAllFileComments());
+    const requestVersion = reloadRequestVersion;
+    const fetchGen = reviewFetchGen;
+    const comments = await fetchAllFileComments();
+    if (requestVersion !== reloadRequestVersion || fetchGen !== reviewFetchGen) return;
+    applyAllFileComments(comments);
     renderCommentsPanel();
     updateCommentCount();
     updateTreeCommentBadges();
@@ -8162,6 +8206,7 @@
   let reviewPreviousContent = null;
   async function refetchReviewFiles() {
     const gen = ++reviewFetchGen;
+    const requestVersion = ++reloadRequestVersion;
     const prevState = {};
     for (let pi = 0; pi < files.length; pi++) {
       prevState[files[pi].path] = {
@@ -8174,13 +8219,15 @@
       };
     }
 
-    let sessionRes = await hydrateStoryIfMissing(await fetchWhenReady('/api/session?scope=' + enc(currentSessionFetchScope())));
+    let sessionUrl = '/api/session?scope=' + enc(currentSessionFetchScope());
+    if (diffCommit) sessionUrl += '&commit=' + enc(diffCommit);
+    let sessionRes = await hydrateStoryIfMissing(await fetchWhenReady(sessionUrl));
     sessionRes = await hydrateFullSessionForStoryIfNeeded(sessionRes);
-    if (gen !== reviewFetchGen) return false;
+    if (gen !== reviewFetchGen || requestVersion !== reloadRequestVersion) return false;
     session = sessionRes;
     reviewComments = sessionRes.review_comments || [];
     const loaded = await loadAllFileData(session.files || [], currentFileDataScope());
-    if (gen !== reviewFetchGen) return false;
+    if (gen !== reviewFetchGen || requestVersion !== reloadRequestVersion) return false;
     files = loaded;
     hiddenUnresolved = session.hidden_unresolved || 0;
 
@@ -8213,7 +8260,7 @@
     await Promise.all(files.map(function(f) {
       return f.viewMode === 'rendered-diff' && !f.lazy ? ensurePreviousLineBlocks(f) : null;
     }));
-    if (gen !== reviewFetchGen) return false;
+    if (gen !== reviewFetchGen || requestVersion !== reloadRequestVersion) return false;
 
     files.sort(fileSortComparator);
     saveViewedState();
@@ -8626,6 +8673,10 @@
 
   // ===== Compare chrome (target + commit range) =====
   const commitDropdownEl = document.getElementById('commitDropdown');
+  const commitDropdownBtnEl = document.getElementById('commitDropdownBtn');
+  const commitDesktopMount = commitDropdownEl.parentElement;
+  const commitMobileMount = document.getElementById('mobileFilePickerBar');
+  const commitMobileLayout = window.matchMedia('(max-width: 768px)');
   const baseBranchPickerEl = document.getElementById('baseBranchPicker');
   const baseBranchBtnEl = document.getElementById('baseBranchBtn');
   const compareTargetTabsEl = document.getElementById('compareTargetTabs');
@@ -8641,6 +8692,10 @@
 
   function sessionInRangeFocus() {
     return !!(session && session.focus && session.focus.kind === 'range');
+  }
+
+  function rangeCommitQuery(separator) {
+    return sessionInRangeFocus() && diffCommit ? separator + 'commit=' + enc(diffCommit) : '';
   }
 
   // Scope passed to /api/file and /api/file/diff. Working-tree scopes are
@@ -8682,7 +8737,7 @@
 
   function commitRangeChromeVisible() {
     if (!session || session.mode !== 'git') return false;
-    if (sessionInRangeFocus()) return false;
+    if (sessionInRangeFocus()) return session.vcs_name === 'git';
     if (diffScope === 'staged' || diffScope === 'unstaged') return false;
     return true;
   }
@@ -8813,6 +8868,31 @@
     recomputeDiffCommit();
   }
 
+  function setCommitPickerOpen(open) {
+    commitDropdownEl.classList.toggle('open', open);
+    commitDropdownBtnEl.setAttribute('aria-expanded', String(open));
+  }
+
+  function placeCommitPicker() {
+    const onMobile = sessionInRangeFocus() && commitMobileLayout.matches;
+    const mount = onMobile ? commitMobileMount : commitDesktopMount;
+    if (commitDropdownEl.parentElement !== mount) {
+      setCommitPickerOpen(false);
+      if (onMobile) mount.appendChild(commitDropdownEl);
+      else mount.insertBefore(commitDropdownEl, document.getElementById('fileTreeBody'));
+    }
+    commitMobileMount.classList.toggle('has-commit-picker', onMobile && commitDropdownEl.style.display !== 'none');
+  }
+  commitMobileLayout.addEventListener('change', placeCommitPicker);
+
+  function resetCommitPicker() {
+    commitsFetchGen++;
+    commitDropdownEl.style.display = 'none';
+    setCommitPickerOpen(false);
+    placeCommitPicker();
+    clearCommitPins();
+  }
+
   function updateCompareAndCommitChrome() {
     if (compareTargetChromeVisible()) {
       fetchCompareTargets();
@@ -8823,15 +8903,14 @@
     }
     if (commitRangeChromeVisible()) {
       fetchCommits();
-    } else if (commitDropdownEl) {
-      commitDropdownEl.style.display = 'none';
-      clearCommitPins();
+    } else {
+      resetCommitPicker();
     }
   }
 
   async function fetchCommits() {
     if (!commitRangeChromeVisible()) {
-      if (commitDropdownEl) commitDropdownEl.style.display = 'none';
+      resetCommitPicker();
       return;
     }
     const gen = ++commitsFetchGen;
@@ -8839,15 +8918,17 @@
       const res = await fetch('/api/commits');
       if (gen !== commitsFetchGen || !commitRangeChromeVisible()) return;
       if (!res.ok) {
-        commitDropdownEl.style.display = 'none';
+        const prevDiffCommit = diffCommit;
+        resetCommitPicker();
+        if (diffCommit !== prevDiffCommit) reloadForScope();
         return;
       }
-      commitList = (await res.json()) || [];
+      const nextCommitList = (await res.json()) || [];
       if (gen !== commitsFetchGen || !commitRangeChromeVisible()) return;
-      if (!commitList || commitList.length < 2) {
-        commitDropdownEl.style.display = 'none';
+      commitList = nextCommitList;
+      if (commitList.length < (sessionInRangeFocus() ? 1 : 2)) {
         const prevDiffCommit = diffCommit;
-        clearCommitPins();
+        resetCommitPicker();
         if (diffCommit !== prevDiffCommit) reloadForScope();
         return;
       }
@@ -8856,11 +8937,14 @@
       recomputeDiffCommit();
       if (gen !== commitsFetchGen || !commitRangeChromeVisible()) return;
       commitDropdownEl.style.display = '';
+      placeCommitPicker();
       renderCommitPicker();
       if (diffCommit !== prevDiffCommit) reloadForScope();
     } catch {
       if (gen !== commitsFetchGen) return;
-      commitDropdownEl.style.display = 'none';
+      const prevDiffCommit = diffCommit;
+      resetCommitPicker();
+      if (diffCommit !== prevDiffCommit) reloadForScope();
     }
   }
 
@@ -8869,10 +8953,16 @@
     const allItem = document.querySelector('.commit-picker-item[data-commit=""]');
     const label = document.getElementById('commitDropdownLabel');
     const clearThroughBtn = commitClearThroughEl;
+    const rangeFocus = sessionInRangeFocus();
+    const allLabel = rangeFocus ? 'Full diff' : 'All commits';
+    if (allItem) {
+      allItem.querySelector('.commit-picker-all-label').textContent = allLabel;
+    }
+    document.getElementById('commitDropdownHint').hidden = rangeFocus;
 
     if (!commitFrom && !commitThrough) {
       if (allItem) allItem.classList.toggle('active', !virtualCommitSelected);
-      if (label) label.textContent = virtualCommitSelected ? 'Working changes' : 'All commits';
+      if (label) label.textContent = virtualCommitSelected ? 'Working changes' : allLabel;
     } else {
       if (allItem) allItem.classList.remove('active');
       if (label) {
@@ -8899,7 +8989,7 @@
       if (c.virtual) cls += ' is-virtual';
       if (isVirtualActive) cls += ' active';
       const time = c.date ? '<span class="commit-picker-item-time">' + relativeTime(c.date) + '</span>' : '';
-      const fromPin = isFrom ? '<span class="commit-pin-from">from</span>' : '';
+      const fromPin = isFrom ? '<span class="commit-pin-from">' + (rangeFocus ? 'selected' : 'from') + '</span>' : '';
       const throughPin = isThrough ? '<span class="commit-pin-through">through</span>' : '';
       const virtualPill = c.virtual ? '<span class="commit-picker-item-time">virtual</span>' : '';
       return '<div class="' + cls + '" data-commit="' + c.sha + '" role="button" tabindex="0">'
@@ -9116,19 +9206,20 @@
     restoreCommitCardFocus(next, focusedCtl);
   }
 
-  document.getElementById('commitDropdownBtn').addEventListener('click', function() {
-    commitDropdownEl.classList.toggle('open');
+  commitDropdownBtnEl.addEventListener('click', function() {
+    setCommitPickerOpen(!commitDropdownEl.classList.contains('open'));
   });
 
   document.addEventListener('click', function(e) {
     if (commitDropdownEl && !commitDropdownEl.contains(e.target)) {
-      commitDropdownEl.classList.remove('open');
+      setCommitPickerOpen(false);
     }
   });
 
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape' && commitDropdownEl && commitDropdownEl.classList.contains('open')) {
-      commitDropdownEl.classList.remove('open');
+      setCommitPickerOpen(false);
+      commitDropdownBtnEl.focus();
       e.stopImmediatePropagation();
     }
   });
@@ -9159,7 +9250,7 @@
     }
     if (sha === '') {
       clearCommitPins();
-    } else if (e.altKey) {
+    } else if (e.altKey && !sessionInRangeFocus()) {
       virtualCommitSelected = false;
       if (commitThrough === sha) {
         commitThrough = '';
@@ -9180,6 +9271,10 @@
     }
     recomputeDiffCommit();
     renderCommitPicker();
+    if (sessionInRangeFocus()) {
+      setCommitPickerOpen(false);
+      commitDropdownBtnEl.focus();
+    }
     if (diffCommit !== prevDiffCommit) reloadForScope();
   });
 
@@ -9524,7 +9619,9 @@
   let reloadRequestVersion = 0;
   function scopeReloadKey() {
     const diffFetchMode = ignoreWhitespace && !storyNeedsRawDiff() ? 'filtered' : 'raw';
-    return currentSessionFetchScope() + '\0' + currentFileDataScope() + '\0' + diffCommit + '\0' + diffFetchMode;
+    const focus = session && session.focus;
+    const focusRange = focus && focus.kind === 'range' ? [focus.base_sha, focus.head_sha, focus.diff_scope].join(':') : '';
+    return [currentSessionFetchScope(), currentFileDataScope(), diffCommit, diffFetchMode, focusRange].join('\0');
   }
   async function reloadForScope() {
     const key = scopeReloadKey();
@@ -9544,6 +9641,8 @@
     reloadInFlight = (async function() {
       try {
         activeReplyForms.clear();
+        const commitQuery = rangeCommitQuery('&');
+        activeForms = activeForms.filter(function(form) { return (form.commitQuery || '') === commitQuery; });
         // Scope/base/commit changes can replace diff hunks without changing
         // the final file content hash. Cached Story clones are keyed by that
         // hash, so invalidate them before loading the new scoped file data.
@@ -9560,8 +9659,15 @@
         }
         sessionRes = await hydrateFullSessionForStoryIfNeeded(sessionRes);
         if (requestVersion !== reloadRequestVersion) return;
+        const newRound = sessionRes.review_round !== session.review_round;
         session = sessionRes;
         reviewComments = sessionRes.review_comments || [];
+        if (newRound) {
+          userActedThisRound = false;
+          updateHeaderRound();
+          setUIState('reviewing');
+          fetchCommits();
+        }
 
         // Update base branch label if it changed
         if (session.base_branch_name) {
@@ -9569,8 +9675,9 @@
           document.getElementById('baseBranchLabel').textContent = compareTargetChipLabel(currentCompareTarget);
         }
 
+        hiddenUnresolved = session.hidden_unresolved || 0;
         if (!session.files || session.files.length === 0) {
-          showFilesMessage('No ' + diffScope + ' changes');
+          showFilesMessage(diffCommit ? 'No changes in this commit' : 'No ' + diffScope + ' changes');
           files = [];
           renderFileTree();
           updateCommentCount();
@@ -9585,7 +9692,6 @@
         await viewedLoad;
         if (requestVersion !== reloadRequestVersion) return;
         files = loadedFiles;
-        hiddenUnresolved = session.hidden_unresolved || 0;
         files.sort(fileSortComparator);
         restoreViewedState();
         renderFileTree();

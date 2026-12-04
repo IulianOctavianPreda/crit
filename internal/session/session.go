@@ -194,6 +194,9 @@ type Comment struct {
 	//   "pr:<num>"                    — range focus with a known PR number
 	//   "range:<base_sha>..<head_sha>"     — range focus without PR number (full 40-char SHAs)
 	FocusKey string `json:"focus_key,omitempty"`
+	// CommitAnchor keeps the original lines when a comment is written on a
+	// commit inside a range. StartLine and EndLine address the full range.
+	CommitAnchor *CommitAnchor `json:"commit_anchor,omitempty"`
 }
 
 // SSEEvent is sent to the browser via server-sent events.
@@ -1417,24 +1420,17 @@ func (s *Session) AddComment(filePath string, startLine, endLine int, side, body
 		anchor = extractAnchor(f.Content, startLine, endLine)
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
-	c := StampWithFocus(Comment{
-		ID:          RandomCommentID(),
-		StartLine:   startLine,
-		EndLine:     endLine,
-		Side:        side,
-		Body:        body,
-		Quote:       quote,
-		Anchor:      anchor,
-		Author:      author,
-		UserID:      userID,
-		Scope:       "line",
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		ReviewRound: s.ReviewRound,
-	}, s.Focus)
-	f.Comments = append(f.Comments, c)
-	s.scheduleWrite()
+	c := s.addFileCommentLocked(f, Comment{
+		StartLine: startLine,
+		EndLine:   endLine,
+		Side:      side,
+		Body:      body,
+		Quote:     quote,
+		Anchor:    anchor,
+		Author:    author,
+		UserID:    userID,
+		Scope:     "line",
+	})
 	return c, true
 }
 
@@ -1446,20 +1442,19 @@ func (s *Session) AddFileComment(filePath, body, author, userID string) (Comment
 	if f == nil {
 		return Comment{}, false
 	}
+	c := s.addFileCommentLocked(f, Comment{Body: body, Author: author, UserID: userID, Scope: "file"})
+	return c, true
+}
+
+func (s *Session) addFileCommentLocked(f *FileEntry, c Comment) Comment {
 	now := time.Now().UTC().Format(time.RFC3339)
-	c := StampWithFocus(Comment{
-		ID:          RandomCommentID(),
-		Body:        body,
-		Author:      author,
-		UserID:      userID,
-		Scope:       "file",
-		CreatedAt:   now,
-		UpdatedAt:   now,
-		ReviewRound: s.ReviewRound,
-	}, s.Focus)
+	c.ID = RandomCommentID()
+	c.CreatedAt, c.UpdatedAt = now, now
+	c.ReviewRound = s.ReviewRound
+	c = StampWithFocus(c, s.Focus)
 	f.Comments = append(f.Comments, c)
 	s.scheduleWrite()
-	return c, true
+	return c
 }
 
 // AddLivePin appends a live-mode pin (zero lines, DOMAnchor set) to a

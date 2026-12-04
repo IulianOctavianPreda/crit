@@ -6707,7 +6707,8 @@ body.pierre-review .review-conversation:not([data-doc-layout="centered"]) { marg
   display: none;
 }
 @media (max-width: 768px) {
-  .mobile-file-picker-bar:not(.mobile-file-picker-hidden) {
+  .mobile-file-picker-bar:not(.mobile-file-picker-hidden),
+  .mobile-file-picker-bar.has-commit-picker {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -6717,6 +6718,29 @@ body.pierre-review .review-conversation:not([data-doc-layout="centered"]) { marg
     position: sticky;
     top: var(--header-height, 49px);
     z-index: 90;
+  }
+  .mobile-file-picker-hidden > .mobile-file-picker-label,
+  .mobile-file-picker-hidden > .mobile-file-picker-select {
+    display: none;
+  }
+  .mobile-file-picker-bar > .commit-picker {
+    border: 0;
+    padding: 0;
+    min-width: 0;
+  }
+  .mobile-file-picker-bar .commit-picker-btn,
+  .mobile-file-picker-bar .commit-picker-item {
+    min-height: 44px;
+    align-items: center;
+  }
+  .mobile-file-picker-bar .commit-picker-menu {
+    left: auto;
+    right: 0;
+    width: min(320px, calc(100vw - 28px));
+  }
+  .mobile-file-picker-hidden .commit-picker-menu {
+    left: 0;
+    right: auto;
   }
   .mobile-file-picker-label {
     font-size: 12px;

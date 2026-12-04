@@ -140,7 +140,7 @@ func classifyComment(sc *scopedComment, currentHeadSHA string, inRangeMode bool)
 		return
 	}
 	// Range mode.
-	if c.HeadSHA == "" {
+	if c.HeadSHA == "" || (c.CommitAnchor != nil && (c.Drifted || c.Scope != "file" && c.EndLine == 0)) {
 		sc.Reason = bucketReasonNoAnchor
 		return
 	}

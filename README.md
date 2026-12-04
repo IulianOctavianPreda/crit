@@ -256,6 +256,12 @@ crit mr https://gitlab.com/group/sub/project/-/merge_requests/42
 crit review --mr 42 --remote                # read MR files via GitLab instead of local git
 ```
 
+#### Review a commit
+
+In a PR or MR with local Git history, open **Commits** and choose a commit to see its changes against its first parent. Choose **Full diff** to return to the whole review. On a phone, **Commits** appears below the header.
+
+Comments and replies stay in the same review. If a line from the selected commit has no matching line in the full diff, its thread appears as outdated in the full review. When a new round starts, the full diff opens again and the picker lists the commits in that round.
+
 #### Pull comments
 
 ```bash
