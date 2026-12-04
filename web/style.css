@@ -4241,11 +4241,19 @@ html[data-theme="light"] .updates-agent-icon-light { display: block !important; 
   .change-nav { display: none; }
   .scope-toggle { display: none !important; }
   .diff-mode-toggle { display: none !important; }
-
-  /* Wrap long code lines on mobile instead of per-line scrolling */
-  .line-content.code-line {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+  .settings-tabs {
+    flex-wrap: wrap;
+    padding-inline: 8px 44px;
+  }
+  .settings-tab { padding-inline: 8px; }
+  .settings-tab.active { border-bottom-color: var(--crit-brand); }
+  .settings-tab-underline { display: none; }
+  .settings-tab-close {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 /* ===== Main Layout ===== */
@@ -5079,12 +5087,15 @@ body.file-tree-anim #fileTreeResizer { transition: flex-basis 0.22s ease; }
   min-width: 0;
   display: flex;
   align-items: center;
-  /* .dir and .filename are separate flex items so long paths can shrink the
-     directory first. A gap between them reads as a space before the filename.
-     The copy button keeps its own inset margin. */
   gap: 0;
   overflow: hidden;
 }
+.file-header-path {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+/* Shrink the directory before the filename. */
 .file-header-name .dir { color: var(--crit-editor-fg-muted); flex-shrink: 2; }
 .file-header-name .filename { flex-shrink: 1; }
 /* Truncate long paths; copy button (flex-shrink:0 by default) stays full size */
@@ -6637,12 +6648,38 @@ body.pierre-review .review-conversation:not([data-doc-layout="centered"]) { marg
 
 /* ===== Mobile / Touch ===== */
 
+@media (max-width: 900px) {
+  :is(.pierre-review, .crit-story-active) .header {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  :is(.pierre-review, .crit-story-active) .header-left {
+    flex: 1 1 auto;
+    gap: 6px;
+    min-width: 0;
+  }
+  :is(.pierre-review, .crit-story-active) .header-right {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+  .stack-chip { min-width: 78px; }
+  .stack-chip-btn { min-width: 34px; }
+  .stack-chip-exit,
+  .stack-chip-chevron { flex-shrink: 0; }
+}
+
 /* 768px (tablet portrait) breakpoint — hide sidebars and secondary controls.
    !important is required because some elements (.header-context,
    .scope-toggle, .diff-mode-toggle, .base-branch-picker) get inline
    style.display = '' set by app.js init code that runs unconditionally
    regardless of viewport, which would otherwise win over the stylesheet. */
 @media (max-width: 768px) {
+  :is(.pierre-review, .crit-story-active) .header-left { flex-basis: 40px; }
+  :is(.pierre-review, .crit-story-active) .header-left:has(.is-stack) { flex-basis: 120px; }
   .file-tree-panel { display: none !important; }
   #fileTreeToggle { display: none !important; }
   /* Story mode reuses the left sidebar toggle for the chapter drawer. */
@@ -6665,26 +6702,16 @@ body.pierre-review .review-conversation:not([data-doc-layout="centered"]) { marg
   .diff-view,
   .diff-view-unified { overflow-x: auto; }
 
-  /* File header on mobile: two-row layout.
-     Row 1: [chevron] [icon] [name ………………] [comment-btn]
-     Row 2:           [toggle] ……………… [badge] [+/- stats]
-     Row 2 is indented past the chevron and aligned with the icon. Hide the
-     "Viewed" checkbox whose margin-left:auto would otherwise consume all
-     remaining flex space and crush the filename. Override the base 10px
-     gap on the wrap axis so row 2 sits tight under row 1 (the base gap is
-     fine as column-gap for inline spacing within each row). */
-  .file-header { flex-wrap: wrap; row-gap: 2px; }
-  .file-header-viewed { display: none; }
+  [data-code-overflow="wrap"] :is(.diff-view, .diff-view-unified) .line-content.code-line {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 
-  /* Row 1: chevron, icon, name, comment-btn (default flex order = source
-     order). Push the comment button to the right edge via margin-left:auto
-     so the name expands to fill the row. */
+  /* Keep the path and its actions on the first row. */
+  .file-header { flex-wrap: wrap; row-gap: 2px; }
   .file-comment-btn { margin-left: auto; }
 
-  /* Force a row break before row 2's items. The pseudo-element on
-     .file-header-name uses the flex-wrap trick: a 100%-basis item triggers
-     wrap before whatever comes after the name in source order.
-     Place it AFTER the name so row 1 ends at the comment button. */
+  /* Force a row break before the remaining controls and status. */
   .file-header::after {
     content: '';
     flex-basis: 100%;
@@ -6693,13 +6720,30 @@ body.pierre-review .review-conversation:not([data-doc-layout="centered"]) { marg
     order: 5;
   }
 
-  /* Row 2 items — assign explicit order so they all land after the break. */
-  .file-header-toggle { order: 10; margin-left: 28px; }
-  .file-header-badge  { order: 20; margin-left: auto; }
-  .file-header-stats  { order: 21; }
-  /* Row 1 items keep default order (0); the comment button stays on row 1
-     because order:0 < 5 < 10. */
+  .file-header-toggle { order: 10; }
+  .file-header-badge,
+  .crit-story-file-group__stat { order: 20; }
+  .file-header-stats,
+  .crit-story-elsewhere { order: 21; }
+  .file-header-viewed {
+    order: 22;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: 8px;
+  }
 
+  .file-header-name .rename-paths {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-header-path[tabindex] { overflow-x: auto; }
+  .file-header-path[tabindex] > * { flex-shrink: 0; }
+  .file-header-path:focus-visible {
+    outline: 2px solid var(--crit-brand);
+    outline-offset: -2px;
+  }
 }
 
 /* Mobile file picker — shown instead of the hidden file-tree sidebar. */

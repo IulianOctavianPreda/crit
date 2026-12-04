@@ -20,6 +20,36 @@ test('chip is visible in stacked focus and shows current entry label', async ({ 
   await expect(page.locator('#stackChipLabel')).not.toHaveText(/^$/);
 });
 
+test.describe('Narrow stack header', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('the stack, Settings and finish controls fit with comment navigation', async ({ page, request }) => {
+    await expect(await request.post('/api/file/comments?path=b.txt', {
+      data: { start_line: 1, end_line: 1, body: 'Review comment' },
+    })).toBeOK();
+    await loadPage(page);
+    const stack = page.locator('#stackChipBtn');
+    const settings = page.getByRole('button', { name: 'Settings', exact: true });
+    await expect(page.locator('#commentNavGroup')).toBeVisible();
+    for (const width of [820, 884, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(stack).toBeInViewport({ ratio: 1 });
+      await expect.poll(async () => (await stack.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(34);
+      await expect(settings).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('#finishBtn')).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => page.evaluate(() => {
+        const root = document.documentElement;
+        return root.scrollWidth - root.clientWidth;
+      })).toBeLessThanOrEqual(1);
+    }
+    await stack.click();
+    await expect(page.locator('#stackPopover')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await settings.click();
+    await expect(page.getByRole('combobox', { name: 'Mobile file paths' })).toBeVisible();
+  });
+});
+
 test('popover toggles from the chip and closes on Escape and outside click', async ({ page }) => {
   await loadPage(page);
   const chipBtn = page.locator('#stackChipBtn');

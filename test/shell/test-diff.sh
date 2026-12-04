@@ -348,6 +348,13 @@ EXEOF
 
 echo ""
 echo "Starting git-mode crit for word-level diff on port $WORD_DIFF_PORT..."
+MOBILE_DIR="$WORD_DIFF_DIR/zz-mobile-fixtures/reviewing-changes-on-a-narrow-screen"
+mkdir -p "$MOBILE_DIR"
+cat > "$MOBILE_DIR/verify-horizontal-scrolling-for-a-long-file-path.md" << 'MDFILE'
+```text
+Long code line: https://example.test/reviews/abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz/end
+```
+MDFILE
 (cd "$WORD_DIFF_DIR" && "$ROOT/$BINARY" --port "$WORD_DIFF_PORT" --no-open) &
 WORD_DIFF_PID=$!
 
@@ -1004,6 +1011,10 @@ echo "Instance 2 — table in a comment and in a reply:"
 echo "  main.go line 10 carries a comment whose body is a markdown table, and a"
 echo "  reply that is a table as well. Every cell draws a border, the header row"
 echo "  sits on a raised background, and the columns stay apart in both themes."
+echo ""
+echo "Instance 2 with a narrow viewport — long file paths and code lines:"
+echo "  Pick verify-horizontal-scrolling-for-a-long-file-path.md."
+echo "  Try Viewed and the Display options for mobile file paths and long code lines."
 echo ""
 echo "Carry-forward comments placed on v1 content (instances 3 & 4):"
 echo "  C1 (lines 31-32): sessions table description"

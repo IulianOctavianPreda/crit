@@ -70,4 +70,25 @@ test.describe('Mobile chrome layout (F1)', () => {
     // The file's header should be on screen after the jump.
     await expect(fileHeader(page, targetPath)).toBeInViewport();
   });
+
+  test('review controls fit without overlapping at tablet widths', async ({ page }) => {
+    const controls = [
+      page.locator('#baseBranchPicker'),
+      page.locator('#branchContext'),
+      page.locator('#viewedCount'),
+      page.locator('#settingsToggle'),
+      page.locator('#finishBtn'),
+    ];
+    for (const width of [820, 884]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const control of controls) await expect(control).toBeInViewport({ ratio: 1 });
+      await expect.poll(async () => {
+        const boxes = await Promise.all(controls.map(control => control.boundingBox()));
+        return boxes.every((a, i) => a && boxes.slice(i + 1).every(b => b && (
+          a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 ||
+          a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1
+        )));
+      }).toBe(true);
+    }
+  });
 });
